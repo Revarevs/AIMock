@@ -1,53 +1,88 @@
 import React, { useState } from 'react';
+import {
+  registerUser,
+  verifyUserSignIn,
+  getRegisteredUsers,
+} from '../data/authStorage';
 
 interface AuthModalProps {
   onSuccess: (user: { name: string; email: string }) => void;
 }
 
 export default function AuthModal({ onSuccess }: AuthModalProps) {
-  const [isRegister, setIsRegister] = useState(false);
-  const [name, setName] = useState('');
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [username, setUsername] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [logMessage, setLogMessage] = useState('');
+  const [statusMessage, setStatusMessage] = useState<{ text: string; isError: boolean } | null>(null);
+  const [registeredCount, setRegisteredCount] = useState(() => getRegisteredUsers().length);
 
-  const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const isSignUp = mode === 'signup';
+
+  const switchMode = (nextMode: 'signin' | 'signup') => {
+    setMode(nextMode);
+    setStatusMessage(null);
+    setPassword('');
+    setConfirmPassword('');
+    setRegisteredCount(getRegisteredUsers().length);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !password || (isRegister && !name)) {
-      setLogMessage("CRITICAL ERROR: MISSING PARAMETERS");
+    setStatusMessage(null);
+
+    if (isSignUp) {
+      if (!username.trim() || !email.trim() || !password || !confirmPassword) {
+        setStatusMessage({ text: 'ERROR: Please fill in all required Sign Up fields.', isError: true });
+        return;
+      }
+      if (password !== confirmPassword) {
+        setStatusMessage({ text: 'ERROR: Passwords do not match.', isError: true });
+        return;
+      }
+
+      setLoading(true);
+      setStatusMessage({ text: 'CREATING USER ACCOUNT IN DATABASE...', isError: false });
+
+      const result = await registerUser(username, email, password);
+      if (!result.ok) {
+        setLoading(false);
+        setStatusMessage({ text: `ERROR: ${result.error}`, isError: true });
+        return;
+      }
+
+      setRegisteredCount(getRegisteredUsers().length);
+      setStatusMessage({ text: 'ACCOUNT CREATED & VERIFIED. SIGNING IN...', isError: false });
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      setLoading(false);
+      onSuccess(result.user);
+      return;
+    }
+
+    // Sign In verification against registered users database
+    if (!identifier.trim() || !password) {
+      setStatusMessage({ text: 'ERROR: Please enter both username/email and password.', isError: true });
       return;
     }
 
     setLoading(true);
-    setLogMessage("ESTABLISHING CONNECTIVITY UPLINK...");
-    await delay(800);
+    setStatusMessage({ text: 'VERIFYING CREDENTIALS AGAINST USER DATABASE...', isError: false });
 
-    setLogMessage("COMMENCING CREDENTIAL SYNAPSE SCAN...");
-    await delay(700);
-
-    if (isRegister) {
-      setLogMessage("GENERATING ENCRYPTED ACCESS SIGNATURE...");
-      await delay(600);
-    } else {
-      setLogMessage("AUTHENTICATING COMPLIANCE SCHEMAS...");
-      await delay(600);
+    const result = await verifyUserSignIn(identifier, password);
+    if (!result.ok) {
+      setLoading(false);
+      setStatusMessage({ text: `ERROR: ${result.error}`, isError: true });
+      return;
     }
 
-    setLogMessage("ACCESS GRANTED. MEMORY PROTOCOLS ONLINE.");
-    await delay(400);
-
+    setStatusMessage({ text: 'VERIFICATION SUCCESSFUL. ACCESS GRANTED.', isError: false });
+    await new Promise((resolve) => setTimeout(resolve, 350));
     setLoading(false);
-    const loggedUser = {
-      name: isRegister ? name : email.split('@')[0].toUpperCase(),
-      email
-    };
-    
-    // Store in localStorage to simulate persistent session
-    localStorage.setItem('sim_auth_user', JSON.stringify(loggedUser));
-    onSuccess(loggedUser);
+    onSuccess(result.user);
   };
 
   return (
@@ -55,8 +90,8 @@ export default function AuthModal({ onSuccess }: AuthModalProps) {
       <div className="glass-panel glow-blue" style={styles.card}>
         <div style={styles.header}>
           <div style={styles.logoBadge}>AI</div>
-          <h2 style={styles.title}>Cognitive Synapse Login</h2>
-          <p style={styles.subtitle}>Interrogation Protocol V1.0</p>
+          <h2 style={styles.title}>{isSignUp ? 'Create Candidate Account' : 'Candidate Sign In'}</h2>
+          <p style={styles.subtitle}>AI Interview Simulator // Auth Verification</p>
         </div>
 
         <div style={styles.tabContainer}>
@@ -66,12 +101,13 @@ export default function AuthModal({ onSuccess }: AuthModalProps) {
             className="cyber-font"
             style={{
               ...styles.tabBtn,
-              borderBottomColor: !isRegister ? 'var(--neon-cyan)' : 'transparent',
-              color: !isRegister ? 'var(--neon-cyan)' : 'var(--text-muted)'
+              borderBottomColor: !isSignUp ? 'var(--neon-cyan)' : 'transparent',
+              color: !isSignUp ? 'var(--neon-cyan)' : 'var(--text-muted)',
             }}
-            onClick={() => { setIsRegister(false); setLogMessage(''); }}
+            onClick={() => switchMode('signin')}
+            disabled={loading}
           >
-            Access Terminal
+            Sign In
           </button>
           <button
             id="auth-toggle-register-tab"
@@ -79,25 +115,62 @@ export default function AuthModal({ onSuccess }: AuthModalProps) {
             className="cyber-font"
             style={{
               ...styles.tabBtn,
-              borderBottomColor: isRegister ? 'var(--neon-pink)' : 'transparent',
-              color: isRegister ? 'var(--neon-pink)' : 'var(--text-muted)'
+              borderBottomColor: isSignUp ? 'var(--neon-pink)' : 'transparent',
+              color: isSignUp ? 'var(--neon-pink)' : 'var(--text-muted)',
             }}
-            onClick={() => { setIsRegister(true); setLogMessage(''); }}
+            onClick={() => switchMode('signup')}
+            disabled={loading}
           >
-            Generate Node
+            Sign Up
           </button>
         </div>
 
         <form onSubmit={handleSubmit} style={styles.form}>
-          {isRegister && (
+          {isSignUp ? (
+            <>
+              <div style={styles.inputGroup}>
+                <label htmlFor="auth-username-input" style={styles.label} className="cyber-font">
+                  Username
+                </label>
+                <input
+                  id="auth-username-input"
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="e.g. alanturing"
+                  style={styles.input}
+                  disabled={loading}
+                  required
+                />
+              </div>
+
+              <div style={styles.inputGroup}>
+                <label htmlFor="auth-email-input" style={styles.label} className="cyber-font">
+                  Email Address
+                </label>
+                <input
+                  id="auth-email-input"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="candidate@example.com"
+                  style={styles.input}
+                  disabled={loading}
+                  required
+                />
+              </div>
+            </>
+          ) : (
             <div style={styles.inputGroup}>
-              <label htmlFor="auth-name-input" style={styles.label} className="cyber-font">Candidate Designation</label>
+              <label htmlFor="auth-identifier-input" style={styles.label} className="cyber-font">
+                Username or Email
+              </label>
               <input
-                id="auth-name-input"
+                id="auth-identifier-input"
                 type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. ALAN TURING"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder="Enter your registered username or email"
                 style={styles.input}
                 disabled={loading}
                 required
@@ -106,64 +179,104 @@ export default function AuthModal({ onSuccess }: AuthModalProps) {
           )}
 
           <div style={styles.inputGroup}>
-            <label htmlFor="auth-email-input" style={styles.label} className="cyber-font">Secure Comm Line (Email)</label>
-            <input
-              id="auth-email-input"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="candidate@quantummail.net"
-              style={styles.input}
-              disabled={loading}
-              required
-            />
-          </div>
-
-          <div style={styles.inputGroup}>
-            <label htmlFor="auth-password-input" style={styles.label} className="cyber-font">Decryption Key (Password)</label>
+            <div style={styles.labelRow}>
+              <label htmlFor="auth-password-input" style={styles.label} className="cyber-font">
+                Password
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                style={styles.toggleVisibilityBtn}
+                className="cyber-font"
+                tabIndex={-1}
+              >
+                {showPassword ? 'HIDE' : 'SHOW'}
+              </button>
+            </div>
             <input
               id="auth-password-input"
-              type="password"
+              type={showPassword ? 'text' : 'password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••••••"
+              placeholder={isSignUp ? 'Minimum 6 characters' : 'Enter your password'}
               style={styles.input}
               disabled={loading}
               required
             />
           </div>
 
-          {logMessage && (
-            <div 
+          {isSignUp && (
+            <div style={styles.inputGroup}>
+              <label htmlFor="auth-confirm-password-input" style={styles.label} className="cyber-font">
+                Confirm Password
+              </label>
+              <input
+                id="auth-confirm-password-input"
+                type={showPassword ? 'text' : 'password'}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter your password"
+                style={styles.input}
+                disabled={loading}
+                required
+              />
+            </div>
+          )}
+
+          {statusMessage && (
+            <div
               id="auth-log-message"
               style={{
                 ...styles.terminalLog,
-                color: logMessage.includes("ERROR") ? 'var(--neon-pink)' : 'var(--neon-cyan)'
+                borderColor: statusMessage.isError
+                  ? 'rgba(217, 70, 239, 0.35)'
+                  : 'rgba(129, 140, 248, 0.25)',
+                color: statusMessage.isError ? 'var(--neon-pink)' : 'var(--neon-cyan)',
               }}
             >
-              <span style={styles.cursor} className="cyber-font">&gt;</span> {logMessage}
+              <span style={styles.cursor} className="cyber-font">&gt;</span> {statusMessage.text}
             </div>
           )}
 
           <button
             id="auth-submit-btn"
             type="submit"
-            className={`btn-cyber ${isRegister ? 'btn-cyber-pink' : 'btn-cyber-cyan'}`}
+            className={`btn-cyber ${isSignUp ? 'btn-cyber-pink' : 'btn-cyber-cyan'}`}
             style={styles.submitBtn}
             disabled={loading}
           >
             {loading ? (
               <span style={styles.loaderSpinner}></span>
-            ) : isRegister ? (
-              "SPAWN PROTOCOL"
+            ) : isSignUp ? (
+              'SIGN UP'
             ) : (
-              "ESTABLISH LINK"
+              'SIGN IN'
             )}
           </button>
         </form>
 
+        <div style={styles.switchPromptRow}>
+          <span style={styles.switchPromptText}>
+            {isSignUp ? 'Already have an account?' : 'New candidate?'}
+          </span>
+          <button
+            type="button"
+            onClick={() => switchMode(isSignUp ? 'signin' : 'signup')}
+            style={{
+              ...styles.switchPromptLink,
+              color: isSignUp ? 'var(--neon-cyan)' : 'var(--neon-pink)',
+            }}
+            className="cyber-font"
+            disabled={loading}
+          >
+            {isSignUp ? 'Sign In' : 'Sign Up'}
+          </button>
+        </div>
+
         <div style={styles.footer}>
-          <span style={styles.footerText}>Secure direct link standard ISO-2026. Bypass filters: online.</span>
+          <span style={styles.footerText}>
+            Verified User Database Active // Registered Users: {registeredCount}
+          </span>
         </div>
       </div>
     </div>
@@ -252,10 +365,24 @@ const styles: Record<string, React.CSSProperties> = {
     flexDirection: 'column',
     gap: '6px',
   },
+  labelRow: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
   label: {
     fontSize: '10px',
     color: 'var(--text-muted)',
     letterSpacing: '0.05em',
+  },
+  toggleVisibilityBtn: {
+    background: 'none',
+    border: 'none',
+    color: 'var(--neon-cyan)',
+    fontSize: '10px',
+    cursor: 'pointer',
+    letterSpacing: '0.06em',
+    padding: 0,
   },
   input: {
     backgroundColor: 'rgba(255, 255, 255, 0.02)',
@@ -297,8 +424,27 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: '50%',
     animation: 'spinSlow 1s linear infinite',
   },
+  switchPromptRow: {
+    display: 'flex',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: '8px',
+    marginTop: '18px',
+  },
+  switchPromptText: {
+    fontSize: '12px',
+    color: 'var(--text-muted)',
+  },
+  switchPromptLink: {
+    background: 'none',
+    border: 'none',
+    cursor: 'pointer',
+    fontSize: '12px',
+    textDecoration: 'underline',
+    padding: 0,
+  },
   footer: {
-    marginTop: '24px',
+    marginTop: '16px',
     textAlign: 'center',
   },
   footerText: {

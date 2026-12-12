@@ -132,7 +132,7 @@ export default function FeedbackDashboard({
         {/* Breakdown Metric Sliders Card */}
         <div className="glass-panel glow-blue" style={styles.breakdownCard}>
           <h4 style={styles.cardHeader} className="cyber-font">Metric Breakdown</h4>
-          
+
           <div style={styles.metricRow}>
             <div style={styles.metricHeader}>
               <span style={styles.metricLabel} className="cyber-font">Technical Accuracy</span>
@@ -216,7 +216,7 @@ export default function FeedbackDashboard({
       {/* Question Transcripts and Critiques */}
       <div className="glass-panel" style={styles.transcriptPanel}>
         <h4 style={styles.transcriptHeader} className="cyber-font">Detailed Response Transcript & Critique</h4>
-        
+
         <div style={styles.transcriptGrid} id="feedback-transcript-list">
           {breakdown.feedbackByQuestion.map((item, idx) => {
             // Helper to extract code vs commentary
@@ -224,10 +224,10 @@ export default function FeedbackDashboard({
               if (answer && answer.startsWith('[SELECTED LANGUAGE:')) {
                 const langMatch = answer.match(/\[SELECTED LANGUAGE:\s*(.*?)\]/);
                 const lang = langMatch ? langMatch[1] : 'javascript';
-                
+
                 const codeStart = answer.indexOf('CODE SUBMISSION:\n');
                 const commentaryStart = answer.indexOf('CANDIDATE COMMENTARY:\n');
-                
+
                 if (codeStart !== -1 && commentaryStart !== -1) {
                   const code = answer.substring(codeStart + 17, commentaryStart).trim();
                   const commentary = answer.substring(commentaryStart + 21).trim();
@@ -253,7 +253,7 @@ export default function FeedbackDashboard({
                     Score: {item.score}%
                   </span>
                 </div>
-                
+
                 <div style={styles.transcriptQText}>
                   <strong>Prompt:</strong> {item.question}
                 </div>
@@ -302,11 +302,11 @@ export default function FeedbackDashboard({
       <div className="glass-panel glow-blue" style={styles.recommendationsPanel}>
         <h4 style={styles.cardHeader} className="cyber-font">Recommended Preparation Matrix</h4>
         <p style={styles.recommendationsSub}>Specific reading guidelines generated based on your session variables.</p>
-        
+
         <div className="grid-3" style={styles.recGrid}>
           {recommendations.map((rec, idx) => (
             <div key={idx} style={styles.recCard} className="glass-panel glow-blue">
-              <div style={styles.recBadge} className="cyber-font">DOCS #{idx+1}</div>
+              <div style={styles.recBadge} className="cyber-font">DOCS #{idx + 1}</div>
               <h5 style={styles.recTitle} className="cyber-font">{rec.title}</h5>
               <p style={styles.recDesc}>{rec.desc}</p>
             </div>

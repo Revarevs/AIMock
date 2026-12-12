@@ -36,13 +36,13 @@ function App() {
     }
   }, []);
 
+  const refreshApiStatus = () => {
+    setApiStatusText(isApiKeyLoaded() ? 'AI UPLINK: GEMINI LIVE' : 'SIMULATOR LINK: LOCAL');
+  };
+
   // Update status pill based on API Key presence
   useEffect(() => {
-    if (isApiKeyLoaded()) {
-      setApiStatusText('AI UPLINK: GEMINI LIVE');
-    } else {
-      setApiStatusText('SIMULATOR LINK: LOCAL');
-    }
+    refreshApiStatus();
   }, [screen]);
 
   const handleAuthSuccess = (loggedUser: { name: string; email: string }) => {
@@ -309,6 +309,7 @@ function App() {
             onInitiateSession={handleInitiateSession}
             initialTab={dashboardTab}
             onTabChange={setDashboardTab}
+            onApiKeyChange={refreshApiStatus}
           />
         )}
         {screen === 'console' && activeSession && (

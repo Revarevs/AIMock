@@ -10,6 +10,7 @@ interface DashboardProps {
   onInitiateSession: (company: string, role: string, roundType: string, customQuestions?: Question[], requirements?: string) => void;
   initialTab?: 'cockpit' | 'history' | 'benchmark';
   onTabChange?: (tab: 'cockpit' | 'history' | 'benchmark') => void;
+  onApiKeyChange?: () => void;
 }
 
 const COMPANIES = [
@@ -34,7 +35,7 @@ const ROUNDS = [
   { id: 'Computer Science Fundamentals', name: 'CS Fundamentals', icon: '💻', desc: 'Virtual memory, processes vs threads, TCP, and isolation levels' }
 ];
 
-export default function Dashboard({ userName, onInitiateSession, initialTab = 'cockpit', onTabChange }: DashboardProps) {
+export default function Dashboard({ userName, onInitiateSession, initialTab = 'cockpit', onTabChange, onApiKeyChange }: DashboardProps) {
   const [activeTab, setActiveTab] = useState<'cockpit' | 'history' | 'benchmark'>(initialTab);
   const [sessions, setSessions] = useState<RecordedSession[]>(getRecordedSessions());
 
@@ -47,6 +48,7 @@ export default function Dashboard({ userName, onInitiateSession, initialTab = 'c
   const [apiKeyVal, setApiKeyVal] = useState(getApiKey());
   const [isApiActive, setIsApiActive] = useState(isApiKeyLoaded());
   const [useLiveAI, setUseLiveAI] = useState(isApiKeyLoaded());
+  const [apiFeedback, setApiFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
   
   const [leetcodeQuery, setLeetcodeQuery] = useState('');
   const [fetchedQuestion, setFetchedQuestion] = useState<Question | null>(null);
@@ -62,10 +64,6 @@ export default function Dashboard({ userName, onInitiateSession, initialTab = 'c
     }
   }, [initialTab]);
 
-  useEffect(() => {
-    setIsApiActive(!!apiKeyVal);
-  }, [apiKeyVal]);
-
   const refreshSessions = () => {
     setSessions(getRecordedSessions());
   };
@@ -78,17 +76,33 @@ export default function Dashboard({ userName, onInitiateSession, initialTab = 'c
   const aggregates = calculateCandidateAggregates(sessions);
 
   const handleSaveApiKey = () => {
-    setApiKey(apiKeyVal);
+    const trimmed = apiKeyVal.trim();
+    if (!trimmed) {
+      setApiFeedback({ text: 'Please paste a valid Gemini API key before establishing the link.', isError: true });
+      return;
+    }
+    setApiKey(trimmed);
+    setApiKeyVal(trimmed);
     const active = isApiKeyLoaded();
     setIsApiActive(active);
     setUseLiveAI(active);
-    alert(active ? 'Gemini API Link established successfully!' : 'API Key disconnected.');
+    onApiKeyChange?.();
+    setApiFeedback({ text: 'Gemini API Link established and saved successfully!' });
+  };
+
+  const handleDisconnectApiKey = () => {
+    setApiKey('');
+    setApiKeyVal('');
+    setIsApiActive(false);
+    setUseLiveAI(false);
+    onApiKeyChange?.();
+    setApiFeedback({ text: 'API Key disconnected. Switched to local simulator mode.' });
   };
 
   const handleSyncLeetCode = async () => {
     if (!leetcodeQuery.trim()) return;
-    if (!isApiActive) {
-      alert('Syncing LeetCode requires a Gemini API Key to scrape and format the problem parameters.');
+    if (!isApiKeyLoaded()) {
+      alert('Syncing LeetCode requires a saved Gemini API Key. Please click ESTABLISH LINK first.');
       return;
     }
 
@@ -116,8 +130,20 @@ export default function Dashboard({ userName, onInitiateSession, initialTab = 'c
 
   const handleStart = async () => {
     const finalCompany = selectedCompany === 'Custom' ? (customCompany || 'CustomTech') : selectedCompany;
-    
-    if (useLiveAI && isApiActive) {
+
+    // Auto-persist if the user pasted a key into the input without clicking Establish Link
+    let shouldUseLiveAI = useLiveAI && isApiActive && isApiKeyLoaded();
+    const trimmedKey = apiKeyVal.trim();
+    if (!isApiKeyLoaded() && trimmedKey) {
+      setApiKey(trimmedKey);
+      setApiKeyVal(trimmedKey);
+      setIsApiActive(true);
+      setUseLiveAI(true);
+      onApiKeyChange?.();
+      shouldUseLiveAI = true;
+    }
+
+    if (shouldUseLiveAI) {
       setIsGeneratingQuestions(true);
       try {
         let sessionQuestions: Question[] = [];
@@ -392,23 +418,66 @@ export default function Dashboard({ userName, onInitiateSession, initialTab = 'c
           Connect to Google's NLP API node to unlock dynamic conversational loops, LeetCode question synchronization, and detailed technical code analysis.
         </p>
 
-        <div style={styles.apiKeyInputContainer}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSaveApiKey();
+          }}
+          style={styles.apiKeyInputContainer}
+        >
           <input
+            id="dashboard-gemini-api-key-input"
             type="password"
             value={apiKeyVal}
-            onChange={(e) => setApiKeyVal(e.target.value)}
+            onChange={(e) => {
+              setApiKeyVal(e.target.value);
+              if (apiFeedback) setApiFeedback(null);
+            }}
             placeholder="Paste your Gemini API Key here (e.g. AIzaSy...)"
             style={{ ...styles.customInput, flex: 1 }}
           />
-          <button
-            type="button"
-            className={`btn-cyber ${isApiActive ? 'btn-cyber-pink' : 'btn-cyber-cyan'}`}
-            onClick={handleSaveApiKey}
-            style={{ padding: '0 20px', height: '45px' }}
-          >
-            {isApiActive ? 'DISCONNECT KEY' : 'ESTABLISH LINK'}
-          </button>
-        </div>
+          {(!isApiActive || (apiKeyVal.trim().length > 0 && apiKeyVal.trim() !== getApiKey())) && (
+            <button
+              id="dashboard-establish-link-btn"
+              type="submit"
+              className="btn-cyber btn-cyber-cyan"
+              style={{ padding: '0 20px', height: '45px' }}
+            >
+              {isApiActive ? 'UPDATE KEY' : 'ESTABLISH LINK'}
+            </button>
+          )}
+          {isApiActive && (
+            <button
+              id="dashboard-disconnect-key-btn"
+              type="button"
+              className="btn-cyber btn-cyber-pink"
+              onClick={handleDisconnectApiKey}
+              style={{ padding: '0 20px', height: '45px' }}
+            >
+              DISCONNECT KEY
+            </button>
+          )}
+        </form>
+        {!isApiActive && apiKeyVal.trim().length > 0 && (
+          <p style={{
+            fontSize: '11px',
+            color: 'var(--neon-orange)',
+            fontFamily: 'var(--font-mono)',
+            marginTop: '8px'
+          }}>
+            &gt; Key entered — click ESTABLISH LINK (or press Enter) to save &amp; activate Gemini AI.
+          </p>
+        )}
+        {apiFeedback && (
+          <p style={{
+            fontSize: '11px',
+            color: apiFeedback.isError ? 'var(--neon-pink)' : 'var(--neon-green)',
+            fontFamily: 'var(--font-mono)',
+            marginTop: '8px'
+          }}>
+            &gt; {apiFeedback.text}
+          </p>
+        )}
 
         {isApiActive && (
           <div style={styles.aiToggles}>

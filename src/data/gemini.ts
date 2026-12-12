@@ -3,15 +3,23 @@ import { type Question, type ScoreBreakdown } from './interviewSimulator';
 const GEMINI_API_KEY_STORAGE_KEY = 'gemini_api_key';
 
 export function getApiKey(): string {
-  return localStorage.getItem(GEMINI_API_KEY_STORAGE_KEY) || '';
+  const stored = (localStorage.getItem(GEMINI_API_KEY_STORAGE_KEY) || '').trim();
+  if (stored) return stored;
+  const envKey = (import.meta.env?.VITE_GEMINI_API_KEY || '').trim();
+  return envKey;
 }
 
 export function setApiKey(key: string): void {
-  localStorage.setItem(GEMINI_API_KEY_STORAGE_KEY, key.trim());
+  const trimmed = key.trim();
+  if (!trimmed) {
+    localStorage.removeItem(GEMINI_API_KEY_STORAGE_KEY);
+  } else {
+    localStorage.setItem(GEMINI_API_KEY_STORAGE_KEY, trimmed);
+  }
 }
 
 export function isApiKeyLoaded(): boolean {
-  return !!getApiKey();
+  return getApiKey().length > 0;
 }
 
 // Helper to strip markdown block wrap if present
@@ -34,7 +42,7 @@ async function callGemini(prompt: string, jsonMode: boolean = false): Promise<st
     throw new Error('API Key missing. Please set your Gemini API Key in the dashboard settings.');
   }
 
-  const model = 'gemini-2.5-flash';
+  const model = 'gemini-3.5-flash-lite';
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
 
   const payload: any = {
