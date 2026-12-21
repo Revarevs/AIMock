@@ -7,7 +7,7 @@ import CompanyBenchmarkView from './CompanyBenchmarkView';
 
 interface DashboardProps {
   userName: string;
-  onInitiateSession: (company: string, role: string, roundType: string, customQuestions?: Question[], requirements?: string) => void;
+  onInitiateSession: (company: string, role: string, roundType: string, customQuestions?: Question[], requirements?: string, liveAI?: boolean) => void;
   initialTab?: 'cockpit' | 'history' | 'benchmark';
   onTabChange?: (tab: 'cockpit' | 'history' | 'benchmark') => void;
   onApiKeyChange?: () => void;
@@ -47,6 +47,7 @@ export default function Dashboard({ userName, onInitiateSession, initialTab = 'c
   // Gemini & LeetCode Integration State
   const [apiKeyVal, setApiKeyVal] = useState(getApiKey());
   const [isApiActive, setIsApiActive] = useState(isApiKeyLoaded());
+  const [useGeminiVoice, setUseGeminiVoice] = useState(() => localStorage.getItem('interview_tts') !== 'browser');
   const [useLiveAI, setUseLiveAI] = useState(isApiKeyLoaded());
   const [apiFeedback, setApiFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
   
@@ -168,16 +169,16 @@ export default function Dashboard({ userName, onInitiateSession, initialTab = 'c
         onInitiateSession(finalCompany, selectedRole, selectedRound, sessionQuestions, extraRequirements);
       } catch (err: any) {
         alert(`Failed to load dynamic AI questions: ${err.message}. Starting standard session.`);
-        onInitiateSession(finalCompany, selectedRole, selectedRound, undefined, extraRequirements);
+        onInitiateSession(finalCompany, selectedRole, selectedRound, undefined, extraRequirements, shouldUseLiveAI);
       } finally {
         setIsGeneratingQuestions(false);
       }
     } else {
       // Offline Local Mode
       if (fetchedQuestion) {
-        onInitiateSession(finalCompany, selectedRole, selectedRound, [fetchedQuestion], extraRequirements);
+        onInitiateSession(finalCompany, selectedRole, selectedRound, [fetchedQuestion], extraRequirements, false);
       } else {
-        onInitiateSession(finalCompany, selectedRole, selectedRound, undefined, extraRequirements);
+        onInitiateSession(finalCompany, selectedRole, selectedRound, undefined, extraRequirements, shouldUseLiveAI);
       }
     }
   };
@@ -415,7 +416,7 @@ export default function Dashboard({ userName, onInitiateSession, initialTab = 'c
           </span>
         </div>
         <p style={{ ...styles.sectionSub, marginBottom: '15px' }}>
-          Connect to Google's NLP API node to unlock dynamic conversational loops, LeetCode question synchronization, and detailed technical code analysis.
+          Connect Gemini for tailored questions, spoken follow-ups and code feedback. Gemini voice sends interviewer lines to Google and uses additional API quota.
         </p>
 
         <form
@@ -490,9 +491,17 @@ export default function Dashboard({ userName, onInitiateSession, initialTab = 'c
                 style={{ width: '18px', height: '18px', cursor: 'pointer' }}
               />
               <label htmlFor="use-live-ai-checkbox" style={{ fontSize: '13px', color: '#fff', cursor: 'pointer' }}>
-                <strong>Enable Dynamic NLP Interviewer</strong> (AI Interrogator will follow up dynamically based on your code and replies)
+                <strong>Use Gemini for this interview</strong> · Questions, follow-ups, code and scoring
               </label>
             </div>
+            <label style={styles.toggleRow}>
+              <input type="checkbox" checked={useGeminiVoice} disabled={!useLiveAI}
+                onChange={e => {
+                  setUseGeminiVoice(e.target.checked);
+                  localStorage.setItem('interview_tts', e.target.checked ? 'gemini' : 'browser');
+                }} />
+              Gemini voice · Use a natural voice when Gemini is enabled
+            </label>
 
             <div style={{ borderTop: '1px dashed rgba(255,255,255,0.06)', paddingTop: '15px', marginTop: '10px' }}>
               <h4 style={{ color: '#fff', fontSize: '12px', marginBottom: '8px' }} className="cyber-font">Candidate Requirements / Custom Focus Topics</h4>
@@ -575,7 +584,7 @@ export default function Dashboard({ userName, onInitiateSession, initialTab = 'c
             setSelectedCompany(company);
             setSelectedRole(role);
             setSelectedRound(roundType);
-            onInitiateSession(company, role, roundType, customQuestions, reqs);
+            onInitiateSession(company, role, roundType, customQuestions, reqs, useLiveAI && isApiKeyLoaded());
           }}
         />
       )}
@@ -588,7 +597,7 @@ export default function Dashboard({ userName, onInitiateSession, initialTab = 'c
             setSelectedCompany(company);
             setSelectedRole(role);
             setSelectedRound(roundType);
-            onInitiateSession(company, role, roundType, customQuestions, reqs);
+            onInitiateSession(company, role, roundType, customQuestions, reqs, useLiveAI && isApiKeyLoaded());
           }}
         />
       )}

@@ -58,8 +58,9 @@ function App() {
     setFeedbackBreakdown(null);
   };
 
-  const handleInitiateSession = (company: string, role: string, roundType: string, customQuestions?: Question[], requirements?: string) => {
+  const handleInitiateSession = (company: string, role: string, roundType: string, customQuestions?: Question[], requirements?: string, liveAI = isApiKeyLoaded()) => {
     const session = startSession(company, role, roundType, customQuestions, requirements);
+    session.liveAI = liveAI;
     setActiveSession(session);
 
     // Save initial session record to persistent storage
@@ -75,7 +76,7 @@ function App() {
       answers: session.answers,
       codes: session.codes || [],
       languages: session.languages || [],
-      isLiveAi: isApiKeyLoaded(),
+      isLiveAi: liveAI,
       requirements
     };
     saveRecordedSession(recorded);
@@ -104,7 +105,7 @@ function App() {
 
     try {
       let finalBreakdown: ScoreBreakdown;
-      if (isApiKeyLoaded() && transcriptMessages && transcriptMessages.length > 0) {
+      if (activeSession.liveAI && isApiKeyLoaded() && transcriptMessages && transcriptMessages.length > 0) {
         // Grade and generate detailed review scores via Gemini
         finalBreakdown = await gradeGeminiSession(
           activeSession.company,
@@ -138,7 +139,7 @@ function App() {
         answers: answers,
         codes: codes || [],
         languages: languages || [],
-        isLiveAi: isApiKeyLoaded(),
+        isLiveAi: Boolean(activeSession.liveAI),
         requirements: (activeSession as any).requirements
       };
       saveRecordedSession(completedRecord);
@@ -167,7 +168,7 @@ function App() {
         answers: answers,
         codes: codes || [],
         languages: languages || [],
-        isLiveAi: isApiKeyLoaded(),
+        isLiveAi: Boolean(activeSession.liveAI),
         requirements: (activeSession as any).requirements
       };
       saveRecordedSession(completedRecord);

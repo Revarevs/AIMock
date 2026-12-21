@@ -8,6 +8,7 @@ export interface Question {
 }
 
 export interface InterviewSession {
+  liveAI?: boolean;
   id: string;
   company: string;
   role: string;
@@ -270,24 +271,49 @@ export function getQuestions(_company: string, _role: string, roundType: string,
     });
   });
 
-  // For non-DSA rounds, return standard questions (e.g. system design, behavioral)
-  if (roundType !== "DSA") {
-    // Generate simple mock questions for other categories if requested
-    return [
-      {
-        id: "sys_design_1",
-        text: `Design a distributed system for a URL Shortener like Bit.ly. Explain how you scale lookups, design database schemas, and manage consistent hashing.`,
-        hint: "Discuss Base62 encoding, database indexing, caching strategies (Redis), and load balancers.",
-        keywords: ["scale", "redis", "database", "load balancer", "base62"]
-      },
-      {
-        id: "behavioral_1",
-        text: `Tell me about a time you had a technical conflict with a colleague. How did you resolve it and what did you learn?`,
-        hint: "Structure your answer using the STAR method. Focus on empathy, objective metrics, and compromise.",
-        keywords: ["conflict", "collaboration", "star method", "communication"]
-      }
-    ];
-  }
+  // Keep each local conversation on topic. Save detail for the follow-up turn.
+  if (roundType === 'System Design') return [
+    {
+      id: 'sys_design_1',
+      text: 'Imagine we need a URL shortener like Bitly. How would you design it for millions of daily visits?',
+      hint: 'Consider encoding, indexed lookups, caching and load balancing.',
+      keywords: ['scale', 'redis', 'database', 'load balancer', 'base62']
+    },
+    {
+      id: 'sys_design_2',
+      text: 'Now suppose we want to limit how often each customer can call our API. How would you design that?',
+      hint: 'Think about per-user keys, time windows, shared counters and bursts.',
+      keywords: ['window', 'bucket', 'redis', 'counter', 'limit']
+    }
+  ];
+  if (roundType === 'Computer Science Fundamentals') return [
+    {
+      id: 'cs_1',
+      text: 'Imagine a program needs to do two things at once. When would you use threads instead of separate processes?',
+      hint: 'Compare shared memory, communication costs and isolation.',
+      keywords: ['memory', 'share', 'isolation', 'overhead', 'process']
+    },
+    {
+      id: 'cs_2',
+      text: 'Think about the last website you opened. What happened between typing the address and seeing the page?',
+      hint: 'Trace name resolution, the connection, the request and the response.',
+      keywords: ['dns', 'tcp', 'tls', 'http', 'response']
+    }
+  ];
+  if (roundType !== 'DSA') return [
+    {
+      id: 'behavioral_1',
+      text: 'Can you tell me about a technical disagreement with a teammate and how you handled it?',
+      hint: 'Set the scene, describe your own actions and explain the outcome.',
+      keywords: ['conflict', 'collaboration', 'compromise', 'communication']
+    },
+    {
+      id: 'behavioral_2',
+      text: 'When a project was falling behind, what did you do to help the team get back on track?',
+      hint: 'Describe how you prioritized the work and communicated risks.',
+      keywords: ['deadline', 'priority', 'team', 'risk', 'plan']
+    }
+  ];
 
   // Slice down based on target requirements matching
   if (requirements && requirements.trim().length > 0) {

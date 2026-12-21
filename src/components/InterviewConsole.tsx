@@ -1,5 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { type InterviewSession, getHintForCurrent } from '../data/interviewSimulator';
+import React, { useState, useEffect, useEffectEvent, useRef } from 'react';
+import VoiceControls from './VoiceControls';
+import { useInterviewVoice } from './useInterviewVoice';
+import { localFollowUp, questionLine } from '../data/interviewSpeech';
+import { type InterviewSession } from '../data/interviewSimulator';
 import { askGeminiInterviewer, isApiKeyLoaded, evaluateCodeWithGemini } from '../data/gemini';
 
 interface InterviewConsoleProps {
@@ -195,7 +198,6 @@ function parseInputParams(code: string, inputStr: string): { name: string; value
 
 export default function InterviewConsole({ session, onFinishSession, onAbort }: InterviewConsoleProps) {
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
-  const [currentAnswer, setCurrentAnswer] = useState('');
   
   // Code Editor states for DSA
   const [selectedLanguage, setSelectedLanguage] = useState('javascript');
@@ -273,31 +275,44 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
     setSelectedCaseIdx(0);
   };
 
-  const [messages, setMessages] = useState<ConsoleMessage[]>([]);
-  const [isTyping, setIsTyping] = useState(false);
-  const [showHint, setShowHint] = useState(false);
-  const [isMuted, setIsMuted] = useState(false);
-
-  // Dynamic conversation state
-  const [hasProbed, setHasProbed] = useState(false);
-
-  // Speech Recognition states
-  const [isListening, setIsListening] = useState(false);
-
-  const chatBottomRef = useRef<HTMLDivElement>(null);
-  const compilerLogsEndRef = useRef<HTMLDivElement>(null);
-  const typingTimerRef = useRef<any>(null);
-  const recognitionRef = useRef<any>(null);
-
   const currentQuestion = session.questions[currentQuestionIndex];
   const totalQuestions = session.questions.length;
   const isDsa = session.roundType === 'DSA';
+  const liveAI = session.liveAI ?? isApiKeyLoaded();
+  const [messages, setMessages] = useState<ConsoleMessage[]>(() => [
+    { id: 'sys-1', sender: 'system', text: `${session.company} · ${session.role} · ${session.roundType}` },
+    { id: 'question-0', sender: 'interviewer', text: questionLine(currentQuestion.text, session.company, true, isDsa) }
+  ]);
+  const [isThinking, setIsThinking] = useState(false);
+  const [showHint, setShowHint] = useState(false);
+  const [hasProbed, setHasProbed] = useState(false);
+  const chatBottomRef = useRef<HTMLDivElement>(null);
+  const compilerLogsEndRef = useRef<HTMLDivElement>(null);
+  const pending = useRef<AbortController | null>(null);
+  const closed = useRef(false);
+  const responses = useRef<{ answer: string; code: string; language: string }[]>([]);
 
-  // Load voices on mount
-  useEffect(() => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.getVoices();
+  const voice = useInterviewVoice(isDsa, liveAI, submitAnswer);
+  const currentAnswer = voice.answer;
+  const lastLine = messages.findLast(m => m.sender === 'interviewer')!;
+  const readLine = useEffectEvent(() => {
+    if (!closed.current && !pending.current && !voice.recording && !voice.answer) {
+      void voice.play(lastLine.text);
     }
+  });
+
+  useEffect(() => {
+    // Defer until after the Strict Mode mount check to avoid double requests.
+    const timer = setTimeout(() => readLine(), 0);
+    return () => clearTimeout(timer);
+  }, [lastLine.id]);
+
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+      pending.current?.abort();
+    };
   }, []);
 
   // Scroll to bottom of compiler logs
@@ -346,96 +361,11 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
         setCodeContent(template);
       }
     }
-  }, [currentQuestionIndex, selectedLanguage, currentQuestion]);
+  }, [currentQuestionIndex, selectedLanguage, currentQuestion, languageCodes]);
 
-  // Initialize Interview Console
   useEffect(() => {
-    const introMsg: ConsoleMessage = {
-      id: 'sys-1',
-      sender: 'system',
-      text: `CONNECTION ESTABLISHED WITH ${session.company.toUpperCase()} UPLINK // ROLE: ${session.role.toUpperCase()} // ROUND: ${session.roundType.toUpperCase()}`
-    };
-    
-    setMessages([introMsg]);
-    triggerTypewriter(
-      currentQuestion.text,
-      `Welcome to your ${session.company} interview! I'll be your interrogator today. Let's start with this task: `
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Scroll to bottom whenever messages or typing updates
-  useEffect(() => {
-    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isTyping, showHint]);
-
-  // Voice Speech synthesis helper
-  const speakText = (text: string) => {
-    if (isMuted || !('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
-    
-    // Strip markdown formatting before reading out loud
-    const cleanText = text.replace(/[*_#`\-\[\]]/g, '').replace(/\[.*Context.*\]/g, '');
-    const utterance = new SpeechSynthesisUtterance(cleanText);
-    
-    const voices = window.speechSynthesis.getVoices();
-    const bestVoice = voices.find(v => v.lang.startsWith('en') && v.name.includes('Google')) || 
-                      voices.find(v => v.lang.startsWith('en')) || 
-                      voices[0];
-    
-    if (bestVoice) {
-      utterance.voice = bestVoice;
-    }
-    utterance.rate = 1.05;
-    window.speechSynthesis.speak(utterance);
-  };
-
-  // Speech Recognition transcription handler (STT)
-  const toggleSpeechInput = () => {
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      alert("Voice input is not supported in this browser. Please use Chrome or Safari.");
-      return;
-    }
-
-    if (isListening) {
-      recognitionRef.current?.stop();
-      setIsListening(false);
-      return;
-    }
-
-    const rec = new SpeechRecognition();
-    rec.continuous = true;
-    rec.interimResults = false;
-    rec.lang = 'en-US';
-
-    rec.onstart = () => {
-      setIsListening(true);
-    };
-
-    rec.onresult = (event: any) => {
-      const transcript = event.results[event.results.length - 1][0].transcript;
-      if (isDsa) {
-        // Code commentary
-        setCurrentAnswer(prev => prev + (prev ? '\n' : '') + transcript);
-      } else {
-        // General text answer
-        setCurrentAnswer(prev => prev + (prev ? ' ' : '') + transcript);
-      }
-    };
-
-    rec.onerror = (event: any) => {
-      console.error("Speech recognition error:", event.error);
-      setIsListening(false);
-    };
-
-    rec.onend = () => {
-      setIsListening(false);
-    };
-
-    recognitionRef.current = rec;
-    rec.start();
-  };
+    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [messages, isThinking, showHint]);
 
   // Run JavaScript Code Sandbox
   const handleRunCode = async () => {
@@ -443,7 +373,7 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
     setTestResults(null);
 
     // Live AI Interpreter Execution
-    if (isApiKeyLoaded()) {
+    if (liveAI && isApiKeyLoaded()) {
       try {
         setConsoleLogs(prev => [...prev, 'Running live code compilation via Gemini NLP Engine...']);
         const results = await evaluateCodeWithGemini(codeContent, selectedLanguage, sessionTestCases[currentQuestion.id] || currentQuestion.testCases || []);
@@ -551,7 +481,7 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
     setTestResults(null);
 
     // Live AI Custom Execution
-    if (isApiKeyLoaded()) {
+    if (liveAI && isApiKeyLoaded()) {
       try {
         setConsoleLogs(prev => [...prev, 'Running custom test case via Gemini AI...']);
         const customResult = await evaluateCodeWithGemini(codeContent, selectedLanguage, [{ input: customTestInput, output: '' }]);
@@ -632,170 +562,104 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
     }
   };
 
-  // Typewriter effect logic
-  const triggerTypewriter = (fullText: string, prefixText: string = '') => {
-    setIsTyping(true);
-    let index = 0;
-    
-    const messageId = `ai-q-${Date.now()}`;
-    const newMsg: ConsoleMessage = {
-      id: messageId,
-      sender: 'interviewer',
-      text: prefixText
+  function closeInterview() {
+    closed.current = true;
+    pending.current?.abort();
+    voice.pause();
+  }
+
+  function handleFinish(transcript: ConsoleMessage[]) {
+    if (closed.current) return;
+    closeInterview();
+    const turns = responses.current;
+    onFinishSession(
+      turns.map(t => t.answer),
+      isDsa ? turns.map(t => t.code) : [],
+      isDsa ? turns.map(t => t.language) : [],
+      transcript
+    );
+  }
+
+  function handleAbort() {
+    closeInterview();
+    onAbort();
+  }
+
+  async function submitAnswer(value: string) {
+    if (closed.current || pending.current || (isDsa ? !codeContent.trim() : !value.trim())) return;
+    const index = currentQuestionIndex;
+    const response = isDsa
+      ? `[SELECTED LANGUAGE: ${selectedLanguage.toUpperCase()}]\n\nCODE SUBMISSION:\n${codeContent}\n\nCANDIDATE COMMENTARY:\n${value.trim() || 'No additional comments.'}`
+      : value.trim();
+    // Keep one answer slot per scored question and all individual turns in the transcript.
+    responses.current[index] = {
+      answer: hasProbed ? responses.current[index].answer + '\n\nFollow-up response: ' + response : response,
+      code: codeContent, language: selectedLanguage
     };
+    const transcript = isDsa && !hasProbed
+      ? [...messages, { id: `problem-${index}`, sender: 'system' as const, text: currentQuestion.text }]
+      : messages;
+    const updated: ConsoleMessage[] = [...transcript, {
+      id: `answer-${index}-${hasProbed}`, sender: 'candidate', text: response
+    }];
+    voice.reset();
+    setMessages(updated);
 
-    setMessages(prev => [...prev, newMsg]);
-
-    if (typingTimerRef.current) clearInterval(typingTimerRef.current);
-
-    typingTimerRef.current = setInterval(() => {
-      index += 2; // Type 2 chars at a time for snappier scifi typewriter look
-      const displayed = prefixText + fullText.substring(0, index);
-      setMessages(prev => {
-        return prev.map(m => {
-          if (m.id === messageId) {
-            return {
-              ...m,
-              text: displayed
-            };
-          }
-          return m;
-        });
-      });
-
-      if (index >= fullText.length) {
-        if (typingTimerRef.current) clearInterval(typingTimerRef.current);
-        setIsTyping(false);
-        // Speak the text once it finishes or begins typing
-        speakText(prefixText + fullText);
-      }
-    }, 10);
-  };
-
-  const handleNextStep = async (candidateResponse: string) => {
-    // Append answer to terminal messages
-    const candidateMsg: ConsoleMessage = {
-      id: `cand-${Date.now()}`,
-      sender: 'candidate',
-      text: candidateResponse
-    };
-    const updatedMessages = [...messages, candidateMsg];
-    setMessages(updatedMessages);
-    setCurrentAnswer('');
-
-    // If Gemini API is available and we haven't probed yet, generate follow-up
-    if (isApiKeyLoaded()) {
-      if (!hasProbed) {
-        // Ask dynamic follow-up probing question
-        setIsTyping(true);
+    if (!hasProbed && (liveAI || !isDsa)) {
+      let reply = isDsa ? 'Which edge case would you test first, and why?' : localFollowUp(response, currentQuestion.id);
+      if (liveAI && isApiKeyLoaded()) {
+        const request = new AbortController();
+        pending.current = request;
+        setIsThinking(true);
+        const timer = setTimeout(() => request.abort(), 12000);
         try {
-          const reply = await askGeminiInterviewer(
-            session.company,
-            session.role,
-            session.roundType,
-            updatedMessages,
-            currentQuestion.text
-          );
-          setHasProbed(true);
-          triggerTypewriter(reply);
-        } catch (err: any) {
-          // Degrade gracefully
-          console.error(err);
-          advanceToNextQuestion(updatedMessages);
+          reply = await askGeminiInterviewer(session.company, session.role, session.roundType,
+            updated, currentQuestion.text, request.signal);
+        } catch {
+          // Keep the local follow-up when the provider is slow or returns unusable text.
+        } finally {
+          clearTimeout(timer);
+          pending.current = null;
         }
-      } else {
-        // Proceed to next main question
-        advanceToNextQuestion(updatedMessages);
+        if (closed.current) return;
+        setIsThinking(false);
       }
-    } else {
-      // Local offline mode (directly advance without probe)
-      advanceToNextQuestion(updatedMessages);
-    }
-  };
-
-  const advanceToNextQuestion = (currentMsgs: ConsoleMessage[]) => {
-    const nextIndex = currentQuestionIndex + 1;
-    if (nextIndex < totalQuestions) {
-      setCurrentQuestionIndex(nextIndex);
-      setHasProbed(false);
-      setIsTyping(true);
-      setTimeout(() => {
-        triggerTypewriter(
-          session.questions[nextIndex].text,
-          `Got it. Moving to question ${nextIndex + 1}: `
-        );
-      }, 500);
-    } else {
-      // Completed all questions
-      handleFinish(currentMsgs);
-    }
-  };
-
-  const handleFinish = (finalMsgs: ConsoleMessage[]) => {
-    setIsTyping(true);
-    const completionMsgId = `sys-done-${Date.now()}`;
-    setMessages(prev => [
-      ...prev,
-      { id: completionMsgId, sender: 'system', text: "ALL EVALUATION METRIC FILES REGISTERED. COMPUTING FINAL scorecard GRADES..." }
-    ]);
-    
-    // Stop speaking
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+      setHasProbed(true);
+      setMessages([...updated, { id: `probe-${index}`, sender: 'interviewer', text: reply }]);
+      return;
     }
 
-    setTimeout(() => {
-      setIsTyping(false);
-      
-      // Filter candidates inputs to list
-      const candidateAnswers = finalMsgs
-        .filter(m => m.sender === 'candidate')
-        .map(m => m.text);
-      
-      // Extract codes and languages if DSA round
-      const codes = isDsa ? [codeContent] : [];
-      const languages = isDsa ? [selectedLanguage] : [];
-
-      onFinishSession(candidateAnswers, codes, languages, finalMsgs);
-    }, 1500);
-  };
+    const next = index + 1;
+    if (next === totalQuestions) {
+      handleFinish(updated);
+      return;
+    }
+    setCurrentQuestionIndex(next);
+    setSelectedCaseIdx(0);
+    setTestResults(null);
+    setActiveTerminalTab('testcase');
+    setShowHint(false);
+    setHasProbed(false);
+    setMessages([...updated, {
+      id: `question-${next}`, sender: 'interviewer',
+      text: questionLine(session.questions[next].text, session.company, false, isDsa)
+    }]);
+  }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isTyping) return;
-
-    let response = '';
-    if (isDsa) {
-      response = `[SELECTED LANGUAGE: ${selectedLanguage.toUpperCase()}]\n\nCODE SUBMISSION:\n${codeContent}\n\nCANDIDATE COMMENTARY:\n${currentAnswer.trim() || 'No additional comments.'}`;
-    } else {
-      response = currentAnswer.trim();
-    }
-
-    if (!response.trim()) return;
-    handleNextStep(response);
+    if (!voice.pendingTranscript) void submitAnswer(currentAnswer);
   };
 
   const handleRequestHint = () => {
-    if (showHint) return;
-    const currentHint = getHintForCurrent(session.id);
+    if (showHint || isThinking) return;
     setShowHint(true);
-    
-    setMessages(prev => [
-      ...prev,
-      {
-        id: `hint-${Date.now()}`,
-        sender: 'system',
-        text: `[DECRYPTED HINT DECODED]: ${currentHint}`
-      }
-    ]);
+    setMessages(prev => [...prev, {
+      id: `hint-${currentQuestionIndex}`, sender: 'system', text: `Hint: ${currentQuestion.hint}`
+    }]);
   };
 
-  const handleMuteToggle = () => {
-    if (!isMuted) {
-      window.speechSynthesis.cancel();
-    }
-    setIsMuted(!isMuted);
-  };
+  const voiceControls = <VoiceControls voice={voice} line={lastLine.text} coding={isDsa} busy={isThinking} />;
 
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -818,12 +682,17 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
                 type="button"
                 className="btn-cyber btn-cyber-secondary"
                 onClick={handleRequestHint}
-                disabled={showHint}
+                disabled={showHint || isThinking}
                 style={{ padding: '2px 8px', fontSize: '9px' }}
               >
                 DECRYPT HINT
               </button>
             </div>
+            <div style={{ ...styles.msgAiBubble, marginTop: '12px', lineHeight: 1.5, fontSize: '14px' }}>
+              <div className="cyber-font" style={styles.msgAiLabel}>AI INTERVIEWER</div>
+              <div aria-live="polite">{isThinking ? 'Thinking…' : lastLine.text}</div>
+            </div>
+            <div style={{ marginTop: '12px' }}>{voiceControls}</div>
             <div style={styles.leetcodeContent}>
               <h2 style={{ fontSize: '24px', color: '#fff', margin: '10px 0', fontFamily: 'var(--font-sans)', fontWeight: '700', textTransform: 'none', letterSpacing: 'normal' }}>
                 {currentQuestion.id === 'two_sum' ? '1. Two Sum' : 
@@ -901,14 +770,6 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
               >
                 RUN SAMPLE TEST CASES ⚙
               </button>
-              <button
-                type="button"
-                className={`btn-cyber ${isListening ? 'btn-cyber-pink' : 'btn-cyber-secondary'}`}
-                onClick={toggleSpeechInput}
-                style={{ padding: '4px 12px', fontSize: '11px' }}
-              >
-                {isListening ? '🎙 LISTENING...' : '🎙 DICTATE'}
-              </button>
             </div>
           </div>
 
@@ -924,7 +785,7 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
               onChange={(e) => handleCodeChange(e.target.value)}
               placeholder="// Write your optimal algorithm implementation here..."
               style={styles.codeEditor}
-              disabled={isTyping}
+              disabled={isThinking}
             />
           </div>
 
@@ -936,13 +797,13 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
               onChange={(e) => setCustomTestInput(e.target.value)}
               placeholder="Enter custom test input parameters (e.g. [3, 2, 4], 6)"
               style={styles.customTestInputStyle}
-              disabled={isTyping}
+              disabled={isThinking}
             />
             <button
               type="button"
               className="btn-cyber btn-cyber-secondary"
               onClick={handleRunCustomCode}
-              disabled={isTyping || !customTestInput.trim()}
+              disabled={isThinking || !customTestInput.trim()}
               style={{ padding: '0 16px', height: '36px', fontSize: '11px' }}
             >
               RUN CUSTOM TEST CASE
@@ -1242,10 +1103,10 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
           <form onSubmit={handleSubmit} style={styles.dsaSubmitBlock}>
             <textarea
               value={currentAnswer}
-              onChange={(e) => setCurrentAnswer(e.target.value)}
-              placeholder="Explain your trade-offs, space/time complexities, or design rationale..."
+              onChange={(e) => voice.edit(e.target.value)}
+              placeholder={hasProbed ? 'Answer the follow-up here or use Dictate.' : 'Explain your approach or use Dictate.'}
               style={{ ...styles.textarea, height: '60px' }}
-              disabled={isTyping}
+              disabled={isThinking}
             />
             <div style={styles.dsaControlsRow}>
               <div style={{ display: 'flex', gap: '8px' }}>
@@ -1260,7 +1121,7 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
                 <button
                   type="button"
                   className="btn-cyber btn-cyber-secondary"
-                  onClick={onAbort}
+                  onClick={handleAbort}
                   style={{ fontSize: '11px', padding: '10px 16px' }}
                 >
                   ABORT
@@ -1269,10 +1130,10 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
               <button
                 type="submit"
                 className="btn-cyber btn-cyber-cyan"
-                disabled={isTyping || !codeContent.trim()}
+                disabled={isThinking || voice.pendingTranscript || !codeContent.trim() || (hasProbed && !currentAnswer.trim())}
                 style={{ fontSize: '11px', padding: '10px 24px' }}
               >
-                SUBMIT ANSWER
+                {hasProbed ? 'SEND FOLLOW-UP' : 'SUBMIT ANSWER'}
               </button>
             </div>
           </form>
@@ -1289,7 +1150,7 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
         <div style={styles.hudHeader}>
           <div style={styles.hudStatus}>
             <span style={styles.onlineLed}></span>
-            <span style={styles.statusLabel} className="cyber-font">ACTIVE INTERROGATE UPLINK</span>
+            <span style={styles.statusLabel} className="cyber-font">INTERVIEW IN PROGRESS</span>
           </div>
           <div style={styles.logoBadge}>{session.company.substring(0, 3).toUpperCase()}</div>
         </div>
@@ -1306,7 +1167,7 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
         {/* Audio Wave Visualizer */}
         <div style={styles.voiceVisualizer}>
           <p style={styles.avatarSub} className="cyber-font">
-            {isTyping ? "AI INTERVIEWER SPEECH WAVE ACTIVE" : "INTERVIEWER CONSOLE STANDBY"}
+            {isThinking ? 'Thinking…' : voice.status}
           </p>
           <div className="audio-wave">
             {[...Array(12)].map((_, i) => (
@@ -1314,8 +1175,8 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
                 key={i}
                 className="audio-bar"
                 style={{
-                  animationPlayState: isTyping ? 'running' : 'paused',
-                  transform: !isTyping ? 'scaleY(0.2)' : undefined
+                  animationPlayState: voice.phase === 'speaking' ? 'running' : 'paused',
+                  transform: voice.phase !== 'speaking' ? 'scaleY(0.2)' : undefined
                 }}
               />
             ))}
@@ -1352,7 +1213,7 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
           type="button"
           className="btn-cyber btn-cyber-secondary"
           style={{ ...styles.abortBtn, marginTop: '10px' }}
-          onClick={onAbort}
+          onClick={handleAbort}
         >
           ABORT INTERVIEW
         </button>
@@ -1362,16 +1223,8 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
       <div style={styles.terminalContainer}>
         {/* Terminal Header */}
         <div style={styles.terminalHeader}>
-          <div style={styles.headerTitle} className="cyber-font">TERMINAL SHELL v1.07</div>
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-            <button
-              type="button"
-              onClick={handleMuteToggle}
-              style={styles.muteBtn}
-              className="cyber-font"
-            >
-              {isMuted ? '🔇 MUTED' : '🔊 AUDIO'}
-            </button>
+          <div style={styles.headerTitle} className="cyber-font">INTERVIEW</div>
+          <div>
             <div style={styles.progressCounter} className="cyber-font">
               QUESTION {String(currentQuestionIndex + 1).padStart(2, '0')} / {String(totalQuestions).padStart(2, '0')}
             </div>
@@ -1384,27 +1237,27 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
             if (msg.sender === 'system') {
               return (
                 <div key={msg.id} style={styles.msgSys} className="cyber-font">
-                  &gt;&gt; [SYS LOG] {msg.text}
+                  {msg.text}
                 </div>
               );
             }
             if (msg.sender === 'interviewer') {
               return (
                 <div key={msg.id} style={styles.msgAi}>
-                  <div style={styles.msgAiLabel} className="cyber-font">AI INTERVIEWER:</div>
+                  <div style={styles.msgAiLabel} className="cyber-font">AI INTERVIEWER</div>
                   <div style={styles.msgAiBubble}>{msg.text}</div>
                 </div>
               );
             }
             return (
               <div key={msg.id} style={styles.msgCand}>
-                <div style={styles.msgCandLabel} className="cyber-font">CANDIDATE LOG:</div>
+                <div style={styles.msgCandLabel} className="cyber-font">YOU</div>
                 <div style={styles.msgCandBubble}>{msg.text}</div>
               </div>
             );
           })}
           
-          {isTyping && (
+          {isThinking && (
             <div style={styles.cursorCursor}>
               <span className="cyber-font" style={styles.blinker}>█</span>
             </div>
@@ -1415,14 +1268,15 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
 
         {/* Input Panel */}
         <form onSubmit={handleSubmit} style={styles.inputArea}>
+          {voiceControls}
           <div style={styles.textContainer}>
             <textarea
               id="console-textarea"
               value={currentAnswer}
-              onChange={(e) => setCurrentAnswer(e.target.value)}
-              placeholder={isTyping ? "Interviewer speaking... uplink temporarily locked." : "Type your detailed response here..."}
+              onChange={(e) => voice.edit(e.target.value)}
+              placeholder={isThinking ? 'Preparing a follow-up…' : 'Type or speak your answer…'}
               style={styles.textarea}
-              disabled={isTyping}
+              disabled={isThinking}
               required
             />
             {currentAnswer.trim() && (
@@ -1439,18 +1293,9 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
                 type="button"
                 className="btn-cyber btn-cyber-secondary"
                 onClick={handleRequestHint}
-                disabled={isTyping || showHint}
+                disabled={isThinking || showHint}
               >
                 REQUEST HINT
-              </button>
-              <button
-                id="console-voice-input-btn"
-                type="button"
-                className={`btn-cyber ${isListening ? 'btn-cyber-pink' : 'btn-cyber-secondary'}`}
-                onClick={toggleSpeechInput}
-                disabled={isTyping}
-              >
-                {isListening ? '🎙 LISTENING...' : '🎙 SPEECH INPUT'}
               </button>
             </div>
             
@@ -1458,7 +1303,7 @@ export default function InterviewConsole({ session, onFinishSession, onAbort }: 
               id="console-submit-btn"
               type="submit"
               className="btn-cyber btn-cyber-cyan"
-              disabled={isTyping || !currentAnswer.trim()}
+              disabled={isThinking || voice.pendingTranscript || !currentAnswer.trim()}
             >
               SUBMIT ANSWER
             </button>
@@ -1479,6 +1324,7 @@ const styles: Record<string, React.CSSProperties> = {
     minHeight: '80vh'
   },
   dsaLeftCol: {
+    minHeight: 0,
     display: 'flex',
     flexDirection: 'column',
     gap: '20px',
@@ -1499,6 +1345,7 @@ const styles: Record<string, React.CSSProperties> = {
     overflowY: 'auto'
   },
   leetcodeCard: {
+    minHeight: 0,
     padding: '24px',
     backgroundColor: 'rgba(10, 10, 18, 0.75)',
     borderRadius: '12px',
@@ -1630,16 +1477,6 @@ const styles: Record<string, React.CSSProperties> = {
     justifyContent: 'space-between',
     alignItems: 'center'
   },
-  muteBtn: {
-    background: 'none',
-    border: '1px solid rgba(255,255,255,0.1)',
-    borderRadius: '4px',
-    color: 'var(--text-muted)',
-    padding: '3px 8px',
-    fontSize: '9px',
-    cursor: 'pointer',
-    letterSpacing: '0.05em'
-  },
   hudPanel: {
     display: 'flex',
     flexDirection: 'column',
@@ -1768,6 +1605,7 @@ const styles: Record<string, React.CSSProperties> = {
     marginTop: 'auto',
   },
   terminalContainer: {
+    minWidth: 0,
     display: 'flex',
     flexDirection: 'column',
     border: '1px solid var(--panel-border)',
